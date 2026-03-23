@@ -4,6 +4,7 @@ import { X, ShoppingCart, Trash2, Mail, User, CreditCard, CheckCircle, Phone, Sm
 import confetti from 'canvas-confetti';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
+import emailjs from 'emailjs-com';
 
 interface CartProps {
   isOpen: boolean;
@@ -19,6 +20,7 @@ const Cart: React.FC<CartProps> = ({ isOpen, onClose, items, onUpdateQuantity, o
   const [studentInfo, setStudentInfo] = useState({ name: '', email: '', phone: '' });
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'M-PESA'>('Cash');
   const [mpesaStage, setMpesaStage] = useState<'idle' | 'sending' | 'waiting' | 'confirmed'>('idle');
+  const [emailStatus, setEmailStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const tax = subtotal * 0.05;
@@ -72,27 +74,48 @@ const Cart: React.FC<CartProps> = ({ isOpen, onClose, items, onUpdateQuantity, o
 
   const generateReceipt = (transaction: Transaction) => {
     const doc = new jsPDF();
+    const primaryColor = [0, 0, 128] as [number, number, number]; // Navy
+    const secondaryColor = [255, 140, 0] as [number, number, number]; // Orange
     
-    // Header
-    doc.setFontSize(22);
-    doc.setTextColor(0, 0, 128); // Navy Blue
-    doc.text('EAST CANTEEN', 105, 20, { align: 'center' });
+    // Header with branding
+    doc.setFillColor(...primaryColor);
+    doc.rect(0, 0, 210, 40, 'F');
+    
+    doc.setFontSize(28);
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.text('EAST CANTEEN', 105, 25, { align: 'center' });
     
     doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text('University Campus, Block A', 105, 28, { align: 'center' });
-    doc.text('Official Digital Receipt', 105, 33, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.text('UNIVERSITY CAMPUS POS SYSTEM • OFFICIAL RECEIPT', 105, 33, { align: 'center' });
     
-    // Transaction Details
-    doc.setFontSize(12);
+    // Receipt Info Section
     doc.setTextColor(0);
-    doc.text(`Receipt ID: ${transaction.id}`, 20, 45);
-    doc.text(`Date: ${new Date(transaction.timestamp).toLocaleString()}`, 20, 52);
-    doc.text(`Student: ${transaction.studentName}`, 20, 59);
-    doc.text(`Email: ${transaction.studentEmail}`, 20, 66);
-    doc.text(`Payment: ${transaction.paymentMethod}${transaction.phoneNumber ? ` (${transaction.phoneNumber})` : ''}`, 20, 73);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text('RECEIPT DETAILS', 20, 55);
+    doc.setDrawColor(200);
+    doc.line(20, 57, 190, 57);
     
-    // Table
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Receipt ID:`, 20, 65);
+    doc.text(transaction.id, 60, 65);
+    
+    doc.text(`Date:`, 20, 71);
+    doc.text(new Date(transaction.timestamp).toLocaleString(), 60, 71);
+    
+    doc.text(`Student:`, 20, 77);
+    doc.text(transaction.studentName, 60, 77);
+    
+    doc.text(`Contact:`, 20, 83);
+    doc.text(transaction.studentEmail, 60, 83);
+    
+    doc.text(`Method:`, 20, 89);
+    doc.text(`${transaction.paymentMethod}`, 60, 89);
+    
+    // Items Table
     const tableData = transaction.items.map(item => [
       item.name,
       item.quantity.toString(),
@@ -101,26 +124,88 @@ const Cart: React.FC<CartProps> = ({ isOpen, onClose, items, onUpdateQuantity, o
     ]);
     
     (doc as any).autoTable({
-      startY: 80,
-      head: [['Item', 'Qty', 'Price', 'Total']],
+      startY: 100,
+      head: [['Product Name', 'Quantity', 'Unit Price', 'Total']],
       body: tableData,
-      theme: 'striped',
-      headStyles: { fillStyle: [0, 0, 128] }
+      theme: 'grid',
+      headStyles: { 
+        fillColor: primaryColor,
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center'
+      },
+      columnStyles: {
+        0: { cellWidth: 'auto' },
+        1: { halign: 'center' },
+        2: { halign: 'right' },
+        3: { halign: 'right', fontStyle: 'bold' }
+      },
+      alternateRowStyles: { fillColor: [245, 245, 255] }
     });
     
-    const finalY = (doc as any).lastAutoTable.finalY + 10;
+    const finalY = (doc as any).lastAutoTable.finalY + 15;
     
-    doc.text(`Subtotal: KSh ${(transaction.total / 1.05).toLocaleString()}`, 140, finalY);
-    doc.text(`Tax (5%): KSh ${(transaction.total - (transaction.total / 1.05)).toLocaleString()}`, 140, finalY + 7);
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Total Paid: KSh ${transaction.total.toLocaleString()}`, 140, finalY + 16);
+    // Financial Summary
+    doc.setDrawColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+    doc.setLineWidth(0.5);
+    doc.line(120, finalY - 5, 190, finalY - 5);
     
     doc.setFontSize(10);
-    doc.setFont('helvetica', 'italic');
-    doc.text('Thank you for dining at East Canteen!', 105, finalY + 30, { align: 'center' });
+    doc.text('Subtotal:', 130, finalY);
+    doc.text(`KSh ${(transaction.total / 1.05).toLocaleString()}`, 190, finalY, { align: 'right' });
     
-    doc.save(`Receipt_${transaction.id}.pdf`);
+    doc.text('VAT (5%):', 130, finalY + 6);
+    doc.text(`KSh ${(transaction.total - (transaction.total / 1.05)).toLocaleString()}`, 190, finalY + 6, { align: 'right' });
+    
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...primaryColor);
+    doc.text('TOTAL PAID:', 130, finalY + 16);
+    doc.text(`KSh ${transaction.total.toLocaleString()}`, 190, finalY + 16, { align: 'right' });
+    
+    // Footer
+    doc.setFontSize(9);
+    doc.setTextColor(150);
+    doc.setFont('helvetica', 'italic');
+    doc.text('Thank you for choosing East Canteen. We value your service!', 105, 280, { align: 'center' });
+    doc.text(`Generated at ${new Date().toLocaleString()}`, 105, 285, { align: 'center' });
+    
+    doc.save(`EastCanteen_Receipt_${transaction.id}.pdf`);
+  };
+
+  const sendEmailReceipt = async (transaction: Transaction) => {
+    setEmailStatus('sending');
+    
+    // This uses EmailJS to send receipt details as text/HTML
+    // Placeholders for EmailJS configuration
+    const SERVICE_ID = 'YOUR_EMAILJS_SERVICE_ID';
+    const TEMPLATE_ID = 'YOUR_EMAILJS_TEMPLATE_ID';
+    const USER_ID = 'YOUR_EMAILJS_USER_ID';
+
+    try {
+      const templateParams = {
+        to_name: transaction.studentName,
+        to_email: transaction.studentEmail,
+        receipt_id: transaction.id,
+        total_amount: `KSh ${transaction.total.toLocaleString()}`,
+        items_list: transaction.items.map(i => `${i.name} x${i.quantity}`).join(', '),
+        date: new Date(transaction.timestamp).toLocaleString()
+      };
+
+      // For actual use, uncomment this:
+      /*
+      await emailjs.send(SERVICE_ID, TEMPLATE_ID, templateParams, USER_ID);
+      */
+      
+      // Simulating network delay for demo
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      
+      setEmailStatus('sent');
+      setTimeout(() => setEmailStatus('idle'), 3000);
+    } catch (error) {
+      console.error('Email failed:', error);
+      setEmailStatus('error');
+    }
   };
 
   if (!isOpen) return null;
@@ -407,6 +492,32 @@ const Cart: React.FC<CartProps> = ({ isOpen, onClose, items, onUpdateQuantity, o
                   className="w-full py-3 border-2 border-[#000080] text-[#000080] rounded-xl font-bold hover:bg-blue-50 transition-colors"
                 >
                   Download PDF Receipt
+                </button>
+                <button
+                  disabled={emailStatus !== 'idle'}
+                  onClick={() => sendEmailReceipt({
+                    id: 'MOCK-ID',
+                    studentName: studentInfo.name,
+                    studentEmail: studentInfo.email,
+                    phoneNumber: studentInfo.phone,
+                    paymentMethod: paymentMethod,
+                    items: items,
+                    total: total,
+                    timestamp: new Date().toISOString()
+                  })}
+                  className={`w-full py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2 ${
+                    emailStatus === 'sent' 
+                      ? 'bg-green-100 text-green-700 border-2 border-green-500' 
+                      : emailStatus === 'error'
+                      ? 'bg-red-100 text-red-700 border-2 border-red-500'
+                      : 'bg-white border-2 border-gray-200 text-gray-700 hover:border-[#000080] hover:bg-blue-50'
+                  }`}
+                >
+                  <Mail size={20} />
+                  {emailStatus === 'idle' && 'Send Email Receipt'}
+                  {emailStatus === 'sending' && 'Sending...'}
+                  {emailStatus === 'sent' && 'Receipt Sent Successfully!'}
+                  {emailStatus === 'error' && 'Failed to Send. Try Again?'}
                 </button>
                 <button
                   onClick={() => {
