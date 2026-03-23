@@ -1,0 +1,5 @@
+{
+  "name": "East Canteen POS",
+  "description": "A modern academic POS system for university canteens featuring inventory management, student billing, and transaction tracking.",
+  "requestFramePermissions": []
+}
